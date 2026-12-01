@@ -16,6 +16,15 @@ class ChatRequest(BaseModel):
     )
 
 
+class AnswerRequest(BaseModel):
+    session_id: str = Field(..., description="The session_id from the `thinking` or `question` event")
+    answer: str = Field(..., max_length=2000, description="The shopper's reply to the waiting question")
+
+
+class AnswerResponse(BaseModel):
+    status: Literal["accepted"] = "accepted"
+
+
 # ── SSE event payloads ────────────────────────────────────────────────────────
 
 
@@ -32,8 +41,9 @@ class ToolCallPayload(BaseModel):
 class QuestionPayload(BaseModel):
     question: str = Field(
         ...,
-        description="Clarification question the agent wants to ask — display this to the user",
+        description="Clarification question the agent is waiting on — answer it with POST /chat/answer",
     )
+    session_id: str
 
 
 class ProductScores(BaseModel):

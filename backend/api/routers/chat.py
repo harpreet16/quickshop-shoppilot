@@ -2,21 +2,27 @@
 POST /chat — streams the agent's work as Server-Sent Events.
 
 SSE event types the frontend will receive, in order:
-  thinking   → agent started, show a loading indicator
+  thinking   → agent started, show a loading indicator (carries the session_id)
   tool_call  → one tool finished (search, merchant check, page read, score, question)
-  question   → agent wants to ask the user something; display it, let them reply in the next POST
+  question   → agent is waiting for the shopper; answer it with POST /chat/answer
   done       → final markdown response + session_id + usage stats
   error      → something went wrong; show an error state
+
+POST /chat/answer — delivers the shopper's reply to a waiting question. The same
+agent run then continues; the stream stays open while it waits.
 """
 
 import asyncio
+import contextvars
 import json
+import queue as queue_module
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import AsyncGenerator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from sse_starlette.sse import EventSourceResponse
 from strands import tool
 
@@ -24,21 +30,58 @@ from quickshop.agent.orchestrator import build_agent
 from quickshop.evidence.tool import get_usage
 from quickshop.tools import DEFAULT_TOOLS
 from ..hooks import StreamingHook
-from ..models import ChatRequest
+from ..models import AnswerRequest, AnswerResponse, ChatRequest
 
 router = APIRouter(tags=["chat"])
 
 # One shared executor — the agent is CPU/IO-bound, 4 workers is plenty
 _executor = ThreadPoolExecutor(max_workers=4)
 
-# Thread-local so each request's ask_user pushes to its own SSE queue
-_tl = threading.local()
+# How long ask_user waits for the shopper before the agent moves on.
+ANSWER_TIMEOUT_S = 300
+
+
+@dataclass
+class _Run:
+    """One running /chat request: where its events go and where answers arrive."""
+
+    session_id: str
+    queue: asyncio.Queue
+    loop: asyncio.AbstractEventLoop
+    answers: queue_module.Queue = field(default_factory=queue_module.Queue)
+    ask_lock: threading.Lock = field(default_factory=threading.Lock)  # one question at a time
+    state_lock: threading.Lock = field(default_factory=threading.Lock)
+    waiting: bool = False
+    closed: bool = False
+
+    def push(self, event: str, data: dict) -> None:
+        self.loop.call_soon_threadsafe(self.queue.put_nowait, {"event": event, "data": data})
+
+    def answer(self, text: str | None) -> bool:
+        """Hand an answer (None = the shopper left) to a waiting ask_user. False if none waits."""
+        with self.state_lock:
+            if not self.waiting:
+                return False
+            self.waiting = False
+            self.answers.put(text)
+            return True
+
+
+# Strands runs tools on other threads but copies contextvars into them,
+# so ask_user finds its request here (a thread-local would not be visible).
+_current_run: contextvars.ContextVar[_Run | None] = contextvars.ContextVar("current_run", default=None)
+
+# session_id -> the run currently streaming for it, so /chat/answer can find it
+_runs: dict[str, _Run] = {}
+_runs_lock = threading.Lock()
 
 
 @tool
 def ask_user(question: str) -> str:
     """Ask the shopper a short clarifying question (e.g. their size or height).
+
     Ask one question at a time and only for what is strictly needed.
+    The shopper's reply arrives in this same conversation; wait for it.
 
     Args:
         question: The question to show the shopper.
@@ -46,16 +89,29 @@ def ask_user(question: str) -> str:
     Returns:
         The shopper's answer, or a note that there was no answer.
     """
-    # Push the question into the SSE stream so the frontend can display it
-    queue: asyncio.Queue | None = getattr(_tl, "queue", None)
-    loop: asyncio.AbstractEventLoop | None = getattr(_tl, "loop", None)
-    if queue is not None and loop is not None:
-        loop.call_soon_threadsafe(
-            queue.put_nowait,
-            {"event": "question", "data": {"question": question}},
-        )
-    # For now, return no answer — the user can follow up in the next POST /chat
-    return "No answer given. Continue without it and note that you will need it for a precise result."
+    run = _current_run.get()
+    if run is None:
+        return "No answer given. Continue without it and say so in your reply."
+    with run.ask_lock:
+        with run.state_lock:
+            if run.closed:
+                return "The shopper has left. Stop and give your best answer without it."
+            while not run.answers.empty():  # drop a reply that arrived after an earlier timeout
+                run.answers.get_nowait()
+            run.waiting = True
+        run.push("question", {"question": question, "session_id": run.session_id})
+        try:
+            answer = run.answers.get(timeout=ANSWER_TIMEOUT_S)
+        except queue_module.Empty:
+            with run.state_lock:
+                run.waiting = False
+            return (
+                "The shopper did not reply within five minutes. Continue without it "
+                "and say so in your reply."
+            )
+    if answer is None:
+        return "The shopper has left. Stop and give your best answer without it."
+    return answer.strip() or "No answer given. Continue without it and say so in your reply."
 
 
 # Replace stdin ask_user with the web version
@@ -77,15 +133,18 @@ def _credits_used() -> int:
 
 async def _agent_stream(query: str, session_id: str) -> AsyncGenerator[dict, None]:
     queue: asyncio.Queue = asyncio.Queue()
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
+    run = _Run(session_id=session_id, queue=queue, loop=loop)
     streaming_hook = StreamingHook(queue, loop)
 
-    yield _sse("thinking", {"message": "Finding the best options for you…"})
+    with _runs_lock:
+        if session_id in _runs:
+            yield _sse("error", {"message": "This conversation is already running.", "code": "BUSY"})
+            return
+        _runs[session_id] = run
 
     def _run():
-        # Wire this thread's ask_user to the SSE queue
-        _tl.queue = queue
-        _tl.loop = loop
+        _current_run.set(run)
         try:
             agent = build_agent(
                 tools=_WEB_TOOLS,
@@ -96,38 +155,41 @@ async def _agent_stream(query: str, session_id: str) -> AsyncGenerator[dict, Non
             result = agent(query)
             response_text = str(result).strip()
             credits = max(_credits_used() - credits_before, 0)
-
-            loop.call_soon_threadsafe(
-                queue.put_nowait,
+            run.push(
+                "done",
                 {
-                    "event": "done",
-                    "data": {
-                        "response": response_text,
-                        "session_id": session_id,
-                        "tool_calls": len(streaming_hook.calls),
-                        "firecrawl_credits": credits,
-                        "products": streaming_hook.products(),
-                    },
+                    "response": response_text,
+                    "session_id": session_id,
+                    "tool_calls": len(streaming_hook.calls),
+                    "firecrawl_credits": credits,
+                    "products": streaming_hook.products(),
                 },
             )
         except Exception as exc:
-            loop.call_soon_threadsafe(
-                queue.put_nowait,
-                {
-                    "event": "error",
-                    "data": {"message": str(exc), "code": "AGENT_ERROR"},
-                },
-            )
+            run.push("error", {"message": str(exc), "code": "AGENT_ERROR"})
         finally:
             loop.call_soon_threadsafe(queue.put_nowait, None)  # sentinel
 
-    loop.run_in_executor(_executor, _run)
-
-    while True:
-        item = await queue.get()
-        if item is None:
-            break
-        yield _sse(item["event"], item["data"])
+    try:
+        yield _sse(
+            "thinking",
+            {"message": "Finding the best options for you…", "session_id": session_id},
+        )
+        loop.run_in_executor(_executor, contextvars.Context().run, _run)
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield _sse(item["event"], item["data"])
+    finally:
+        # Stream ended or the browser went away: release a waiting question so the
+        # agent thread does not sit for the full timeout, and stop routing answers here.
+        with run.state_lock:
+            run.closed = True
+        run.answer(None)
+        with _runs_lock:
+            if _runs.get(session_id) is run:
+                del _runs[session_id]
 
 
 @router.post(
@@ -136,9 +198,27 @@ async def _agent_stream(query: str, session_id: str) -> AsyncGenerator[dict, Non
     description=(
         "Streams the agent's progress as Server-Sent Events. "
         "Connect with `EventSource` or any SSE client. "
-        "Pass back the `session_id` from the `done` event to continue the conversation."
+        "Pass back the `session_id` from the `thinking` or `done` event to continue the conversation."
     ),
 )
 async def chat(body: ChatRequest):
     session_id = body.session_id or str(uuid.uuid4())
     return EventSourceResponse(_agent_stream(body.query, session_id))
+
+
+@router.post(
+    "/chat/answer",
+    response_model=AnswerResponse,
+    summary="Answer the question the agent is waiting on",
+    description=(
+        "Send the shopper's reply to a `question` event. The open /chat stream for "
+        "that session continues. Returns 409 when no question is waiting."
+    ),
+    responses={409: {"description": "No question is waiting for this session"}},
+)
+async def answer(body: AnswerRequest):
+    with _runs_lock:
+        run = _runs.get(body.session_id)
+    if run is None or not run.answer(body.answer):
+        raise HTTPException(status_code=409, detail="No question is waiting for this session.")
+    return AnswerResponse()
