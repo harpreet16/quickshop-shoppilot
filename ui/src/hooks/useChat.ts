@@ -59,6 +59,7 @@ const initialState: ChatState = {
   isLoading: false,
   sessionId: null,
   liveToolCalls: [],
+  awaitingAnswer: false,
 }
 
 export function useChat() {
@@ -83,6 +84,7 @@ export function useChat() {
       messages: [...prev.messages, userMessage],
       isLoading: true,
       liveToolCalls: [],
+      awaitingAnswer: false,
     }))
 
     const controller = new AbortController()
@@ -111,7 +113,10 @@ export function useChat() {
         return
       }
 
-      if (sse.event === 'tool_call') {
+      if (sse.event === 'thinking') {
+        // The session id arrives up front so a question can be answered mid-run.
+        if (typeof payload.session_id === 'string') sessionIdRef.current = payload.session_id
+      } else if (sse.event === 'tool_call') {
         toolCalls = mergeToolCall(toolCalls, {
           tool: String(payload.tool),
           status: payload.status === 'error' ? 'running' : 'complete',
@@ -124,9 +129,10 @@ export function useChat() {
           id: crypto.randomUUID(),
           role: 'assistant',
           content: String(payload.question ?? ''),
+          isQuestion: true,
           timestamp: new Date(),
         }
-        setState((prev) => ({ ...prev, messages: [...prev.messages, questionMessage] }))
+        setState((prev) => ({ ...prev, messages: [...prev.messages, questionMessage], awaitingAnswer: true }))
       } else if (sse.event === 'done') {
         finished = true
         const sessionId = typeof payload.session_id === 'string' ? payload.session_id : null
@@ -217,9 +223,36 @@ export function useChat() {
         messages: [...prev.messages, message],
         isLoading: false,
         liveToolCalls: [],
+        awaitingAnswer: false,
       }))
     } else {
-      setState((prev) => ({ ...prev, isLoading: false, liveToolCalls: [] }))
+      setState((prev) => ({ ...prev, isLoading: false, liveToolCalls: [], awaitingAnswer: false }))
+    }
+  }, [])
+
+  // Reply to the question the agent is waiting on; the same run then continues.
+  const answerQuestion = useCallback(async (content: string) => {
+    const answerMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content,
+      isAnswer: true,
+      timestamp: new Date(),
+    }
+    setState((prev) => ({ ...prev, messages: [...prev.messages, answerMessage], awaitingAnswer: false }))
+    try {
+      const response = await fetch(`${API_BASE_URL}/chat/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionIdRef.current, answer: content }),
+      })
+      if (!response.ok) throw new Error()
+    } catch {
+      setState((prev) => ({
+        ...prev,
+        messages: [...prev.messages, errorMessage('Your answer could not be delivered. Please try again.')],
+        awaitingAnswer: true,
+      }))
     }
   }, [])
 
@@ -235,7 +268,9 @@ export function useChat() {
     isLoading: state.isLoading,
     liveToolCalls: state.liveToolCalls,
     sessionId: state.sessionId,
+    awaitingAnswer: state.awaitingAnswer,
     sendMessage,
+    answerQuestion,
     clearMessages,
   }
 }

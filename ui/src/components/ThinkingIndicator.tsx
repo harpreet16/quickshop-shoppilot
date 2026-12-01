@@ -10,6 +10,8 @@ import type { ToolCall } from '@/types'
 
 interface ThinkingIndicatorProps {
   toolCalls?: ToolCall[]
+  /** The agent is paused on a question, waiting for the shopper */
+  waiting?: boolean
 }
 
 function formatElapsed(totalSeconds: number): string {
@@ -41,7 +43,7 @@ function Marker({ state }: { state: StageState }) {
   return <Box w="26px" h="26px" borderRadius="full" borderWidth="1.5px" borderColor={palette.hairlineStrong} bg={palette.surface} />
 }
 
-export function ThinkingIndicator({ toolCalls = [] }: ThinkingIndicatorProps) {
+export function ThinkingIndicator({ toolCalls = [], waiting = false }: ThinkingIndicatorProps) {
   const [seconds, setSeconds] = useState(0)
   const views = stageViews(toolCalls)
   const current = views.find((view) => view.state === 'active')
@@ -83,14 +85,16 @@ export function ThinkingIndicator({ toolCalls = [] }: ThinkingIndicatorProps) {
 
         <Flex justifyContent="space-between" alignItems="baseline" gap={4}>
           <Text as="h3" fontFamily={fonts.display} fontSize="26px" fontWeight="500" lineHeight="1.1" color={palette.ink}>
-            Researching your request
+            {waiting ? 'Waiting for your answer' : 'Researching your request'}
           </Text>
           <Text aria-hidden="true" className="tabular" fontSize="13px" fontWeight="600" color={palette.textSecondary}>
             {formatElapsed(seconds)}
           </Text>
         </Flex>
         <Text mt={1.5} fontSize="13.5px" color={palette.textSecondary}>
-          A thorough search usually takes one to two minutes.
+          {waiting
+            ? 'Answer the question above in the box below to continue.'
+            : 'A thorough search usually takes one to two minutes.'}
         </Text>
 
         <Box as="ol" listStyleType="none" mt={6} role="status" aria-live="polite">

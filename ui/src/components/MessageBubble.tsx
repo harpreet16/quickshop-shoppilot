@@ -22,6 +22,63 @@ export function MessageBubble({ message, first = false }: MessageBubbleProps) {
   const hasProducts = !isUser && products.length > 0
   const bubbleText = hasProducts ? leadText(message.content) : message.content
 
+  if (isUser && message.isAnswer) {
+    return (
+      <motion.section
+        id={`msg-${message.id}`}
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: EASE }}
+        style={{ scrollMarginTop: 92, marginTop: '1rem' }}
+      >
+        <Box maxW="620px" ml={{ base: 0, md: 8 }}>
+          <Text fontSize="10.5px" fontWeight="700" letterSpacing="0.24em" textTransform="uppercase" color={palette.brassText}>
+            Your answer
+          </Text>
+          <Text mt={1.5} fontSize="17px" fontWeight="600" color={palette.ink} overflowWrap="anywhere">
+            {message.content}
+          </Text>
+        </Box>
+      </motion.section>
+    )
+  }
+
+  if (message.isQuestion) {
+    return (
+      <motion.section
+        id={`msg-${message.id}`}
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, ease: EASE }}
+        style={{ scrollMarginTop: 92, marginTop: '2rem' }}
+      >
+        <Flex
+          gap={4}
+          alignItems="flex-start"
+          maxW="620px"
+          bg={palette.cautionSoft}
+          borderWidth="1px"
+          borderColor={palette.brass}
+          borderRadius="12px"
+          px={{ base: 5, md: 6 }}
+          py={5}
+        >
+          <Box color={palette.brassText} mt="2px">
+            <Icon name="help" size={20} />
+          </Box>
+          <Box minW={0}>
+            <Text fontSize="10.5px" fontWeight="700" letterSpacing="0.24em" textTransform="uppercase" color={palette.brassText}>
+              QuickShop asks
+            </Text>
+            <Text mt={2} fontFamily={fonts.display} fontSize="24px" fontWeight="600" lineHeight="1.2" color={palette.ink} overflowWrap="anywhere">
+              {message.content}
+            </Text>
+          </Box>
+        </Flex>
+      </motion.section>
+    )
+  }
+
   if (isUser) {
     return (
       <motion.section

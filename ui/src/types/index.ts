@@ -37,6 +37,10 @@ export interface ChatMessage {
   toolCalls?: ToolCall[]
   products?: ScoredProduct[]
   isError?: boolean
+  /** The agent asked this with ask_user and is waiting for the reply */
+  isQuestion?: boolean
+  /** The shopper's reply to an ask_user question */
+  isAnswer?: boolean
   timestamp: Date
 }
 
@@ -45,4 +49,6 @@ export interface ChatState {
   isLoading: boolean
   sessionId: string | null
   liveToolCalls: ToolCall[]
+  /** True while the agent is paused on ask_user, waiting for the shopper */
+  awaitingAnswer: boolean
 }

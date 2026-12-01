@@ -6,7 +6,7 @@ import { useChat } from '@/hooks/useChat'
 import { useHealth } from '@/hooks/useHealth'
 
 export default function Home() {
-  const { messages, isLoading, liveToolCalls, sendMessage, clearMessages } = useChat()
+  const { messages, isLoading, liveToolCalls, awaitingAnswer, sendMessage, answerQuestion, clearMessages } = useChat()
   const health = useHealth()
 
   return (
@@ -17,7 +17,9 @@ export default function Home() {
           messages={messages}
           isLoading={isLoading}
           liveToolCalls={liveToolCalls}
+          awaitingAnswer={awaitingAnswer}
           onSendMessage={sendMessage}
+          onAnswer={answerQuestion}
         />
       </Flex>
     </Flex>

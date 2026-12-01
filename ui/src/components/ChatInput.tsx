@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, Flex, Text, chakra } from '@chakra-ui/react'
 import { palette } from '@/theme/palette'
 import { Icon } from './Icon'
@@ -8,11 +8,18 @@ import { Icon } from './Icon'
 interface ChatInputProps {
   onSend: (message: string) => void
   disabled?: boolean
+  /** The agent asked a question; the next message is the answer */
+  answering?: boolean
 }
 
-export function ChatInput({ onSend, disabled }: ChatInputProps) {
+export function ChatInput({ onSend, disabled, answering = false }: ChatInputProps) {
   const [message, setMessage] = useState('')
   const [focused, setFocused] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (answering) inputRef.current?.focus()
+  }, [answering])
   const canSend = message.trim().length > 0 && !disabled
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -52,13 +59,20 @@ export function ChatInput({ onSend, disabled }: ChatInputProps) {
           }}
         >
           <chakra.input
+            ref={inputRef}
             value={message}
             onChange={(event) => setMessage(event.target.value)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             disabled={disabled}
-            placeholder={disabled ? 'Researching, one moment…' : 'Ask for another garment, or refine this one…'}
-            aria-label="Describe the clothing you are looking for"
+            placeholder={
+              answering
+                ? 'Type your answer…'
+                : disabled
+                  ? 'Researching, one moment…'
+                  : 'Ask for another garment, or refine this one…'
+            }
+            aria-label={answering ? 'Answer the question' : 'Describe the clothing you are looking for'}
             flex={1}
             minW={0}
             bg="transparent"

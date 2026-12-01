@@ -14,10 +14,19 @@ interface ChatInterfaceProps {
   messages: ChatMessage[]
   isLoading: boolean
   liveToolCalls?: ToolCall[]
+  awaitingAnswer?: boolean
   onSendMessage: (message: string) => void
+  onAnswer?: (answer: string) => void
 }
 
-export function ChatInterface({ messages, isLoading, liveToolCalls = [], onSendMessage }: ChatInterfaceProps) {
+export function ChatInterface({
+  messages,
+  isLoading,
+  liveToolCalls = [],
+  awaitingAnswer = false,
+  onSendMessage,
+  onAnswer,
+}: ChatInterfaceProps) {
   const endRef = useRef<HTMLDivElement>(null)
   const lastMessage = messages[messages.length - 1]
   const lastId = lastMessage?.id
@@ -49,12 +58,16 @@ export function ChatInterface({ messages, isLoading, liveToolCalls = [], onSendM
             <MessageBubble key={message.id} message={message} first={index === 0} />
           ))}
           <AnimatePresence>
-            {isLoading && <ThinkingIndicator key="progress" toolCalls={liveToolCalls} />}
+            {isLoading && <ThinkingIndicator key="progress" toolCalls={liveToolCalls} waiting={awaitingAnswer} />}
           </AnimatePresence>
           <motion.div ref={endRef} style={{ height: 1 }} />
         </Box>
       </Box>
-      <ChatInput onSend={onSendMessage} disabled={isLoading} />
+      <ChatInput
+        onSend={awaitingAnswer && onAnswer ? onAnswer : onSendMessage}
+        disabled={isLoading && !awaitingAnswer}
+        answering={awaitingAnswer}
+      />
     </Flex>
   )
 }
