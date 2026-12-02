@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { clearChat, loadChat, saveChat } from '@/lib/chatStorage'
 import { isScoredProduct } from '@/lib/results'
 import type { ChatMessage, ChatState, ToolCall } from '@/types'
 
@@ -67,6 +68,21 @@ export function useChat() {
   const sessionIdRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const busyRef = useRef(false)
+
+  // After a refresh, bring back the chat from this tab so the session carries on.
+  useEffect(() => {
+    const saved = loadChat()
+    if (!saved || saved.messages.length === 0) return
+    sessionIdRef.current = saved.sessionId
+    setState((prev) =>
+      prev.messages.length > 0 ? prev : { ...prev, messages: saved.messages, sessionId: saved.sessionId },
+    )
+  }, [])
+
+  // Keep the saved copy up to date as the conversation grows.
+  useEffect(() => {
+    if (state.messages.length > 0) saveChat(sessionIdRef.current, state.messages)
+  }, [state.messages])
 
   const sendMessage = useCallback(async (content: string) => {
     if (busyRef.current) return
@@ -256,11 +272,20 @@ export function useChat() {
     }
   }, [])
 
+  // End the chat: stop any run in progress, forget it here, and tell the backend to delete it.
   const clearMessages = useCallback(() => {
+    const endedSessionId = sessionIdRef.current
     abortRef.current?.abort()
     sessionIdRef.current = null
     busyRef.current = false
+    clearChat()
     setState(initialState)
+    if (endedSessionId) {
+      // keepalive lets the request finish even if the page changes straight after
+      fetch(`${API_BASE_URL}/chat/${encodeURIComponent(endedSessionId)}`, { method: 'DELETE', keepalive: true }).catch(
+        () => {},
+      )
+    }
   }, [])
 
   return {

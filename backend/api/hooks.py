@@ -4,11 +4,16 @@ so the SSE generator can forward them to the browser in real time.
 
 It also remembers the listings the agent searched and the scores it computed, so the final
 `done` event can carry structured `products` next to the agent's prose answer.
+
+Listings and photos are kept per chat, not per request: pass `store` (loaded from session_store) and
+`on_update` (saves it), so a follow-up turn that only re-scores earlier items still finds their titles.
+Scores stay per request, so each answer shows only what was scored in that turn.
 """
 
 import asyncio
 import json
 import logging
+import threading
 
 from strands.hooks import AfterToolCallEvent, HookProvider
 
@@ -52,13 +57,18 @@ def _url_key(url) -> str:
 
 
 class StreamingHook(HookProvider):
-    def __init__(self, queue: asyncio.Queue, loop: asyncio.AbstractEventLoop):
+    def __init__(self, queue: asyncio.Queue, loop: asyncio.AbstractEventLoop,
+                 store: dict | None = None, on_update=None):
         self._queue = queue
         self._loop = loop
         self.calls: list[dict] = []
-        self._listings: dict[str, dict] = {}
+        # when a store is given these dicts live inside it, so earlier turns' data is already here
+        store = store if store is not None else {}
+        self._listings: dict[str, dict] = store.setdefault("listings", {})
+        self._images: dict[str, str] = store.setdefault("images", {})   # product page url -> image read from the page
         self._scored: dict[str, dict] = {}
-        self._images: dict[str, str] = {}   # product page url -> image read from the page
+        self._on_update = on_update
+        self._lock = threading.Lock()   # tools can finish on different threads at once
 
     def register_hooks(self, registry, **kwargs):
         registry.add_callback(AfterToolCallEvent, self._on_tool_call)
@@ -90,25 +100,36 @@ class StreamingHook(HookProvider):
             return
         name = event.tool_use.get("name")
         data = _result_json(event.result)
-        if name == "search_listings" and isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict) and item.get("url") and item.get("title"):
-                    self._listings[_url_key(item["url"])] = item
-        elif name == "fetch_product_evidence" and isinstance(data, dict):
-            image = data.get("image_url")
-            if isinstance(image, str) and image.startswith(("http://", "https://")):
-                for url in (data.get("url"), (event.tool_use.get("input") or {}).get("url")):
-                    if url:
-                        self._images[_url_key(url)] = image
-        elif name == "score_product" and isinstance(data, dict):
-            if data.get("url") and data.get("available", True):
-                self._scored[_url_key(data["url"])] = {
-                    "scores": data,
-                    "inputs": dict(event.tool_use.get("input") or {}),
-                }
+        changed = False
+        with self._lock:
+            if name == "search_listings" and isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and item.get("url") and item.get("title"):
+                        key = _url_key(item["url"])
+                        self._listings.pop(key, None)   # re-add so the newest are last
+                        self._listings[key] = item
+                        changed = True
+            elif name == "fetch_product_evidence" and isinstance(data, dict):
+                image = data.get("image_url")
+                if isinstance(image, str) and image.startswith(("http://", "https://")):
+                    for url in (data.get("url"), (event.tool_use.get("input") or {}).get("url")):
+                        if url:
+                            key = _url_key(url)
+                            self._images.pop(key, None)
+                            self._images[key] = image
+                            changed = True
+            elif name == "score_product" and isinstance(data, dict):
+                if data.get("url") and data.get("available", True):
+                    self._scored[_url_key(data["url"])] = {
+                        "scores": data,
+                        "inputs": dict(event.tool_use.get("input") or {}),
+                    }
+            snapshot = {"listings": dict(self._listings), "images": dict(self._images)} if changed else None
+        if snapshot is not None and self._on_update is not None:
+            self._on_update(snapshot)
 
     def products(self) -> list[dict]:
-        """Every product the agent scored, eligible ones first, best overall score first."""
+        """Every product the agent scored this turn, eligible ones first, best overall score first."""
         items = []
         for key, entry in self._scored.items():
             scores = entry["scores"]

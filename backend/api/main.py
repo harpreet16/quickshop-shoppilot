@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import session_store
 from .routers import chat, health
 
 load_dotenv()
@@ -17,8 +18,11 @@ load_dotenv()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Warm-up: nothing blocking needed right now.
-    # Add DB pool, cache pre-warming, etc. here when needed.
+    # Clear out chats that were left idle (for example while the server was off).
+    try:
+        session_store.sweep()
+    except Exception:
+        pass   # cleanup must never stop the server from starting
     yield
 
 

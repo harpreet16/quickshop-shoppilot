@@ -7,6 +7,9 @@ from quickshop.agent.prompts import build_instructions
 from quickshop.config import build_model
 from quickshop.tools import DEFAULT_TOOLS
 
+# Where the harness saves each chat. The API also reads this to clean up ended chats.
+SESSION_DIR = ".sessions"
+
 
 def build_agent(
     tools=None,
@@ -38,7 +41,7 @@ def build_agent(
         background_tasks=False,
         # Sessions are saved to disk, and the user's size and height would be saved too.
         # It's off unless a session_id is given.
-        session={"id": session_id, "dir": ".sessions"} if session_id else False,
+        session={"id": session_id, "dir": SESSION_DIR} if session_id else False,
         interventions=[budget, constraints],
         hooks=hooks,
     )
