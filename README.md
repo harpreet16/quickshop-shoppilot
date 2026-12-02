@@ -250,3 +250,45 @@ plus cache hits and misses. The cache can be frozen with `EvidenceCache.export_j
 **Tests:** `pytest` runs everything offline from saved page fixtures in `tests/evidence/fixtures/`.
 The one live test is skipped unless you run
 `FIRECRAWL_API_KEY=... QUICKSHOP_LIVE_URL=<product url> pytest --run-live`.
+
+
+## Team and Contributions
+
+Repository: https://github.com/harpreet16/quickshop-shoppilot
+
+Contributions are judged on substance, quality and ownership, not commit counts. Each member documents
+their own work in the **Individual contributions** table below, with links to commits, pull requests,
+files or other artifacts. Work that is not visible in commits (data preparation, evaluation runs,
+writing, pair programming) is listed too, with a link to where it can be checked.
+
+### Group contributions
+
+What the team built together. Owners are filled in by each member, not assumed here.
+
+| Component | What it does | Key artifacts | Owner(s) |
+|-----------|--------------|---------------|----------|
+| Orchestrating agent and prompts | Strands harness agent, clarify-first instructions, budget and known-constraint guards | [`quickshop/agent/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/quickshop/agent) | _TBD: team to fill_ |
+| Search tool | SerpAPI Google Shopping discovery, candidate scoring, real retailer URLs, search snapshots | [`quickshop/tools/search.py`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/quickshop/tools/search.py) | _TBD: team to fill_ |
+| Merchant check and scoring | Brand/domain allowlist signals, deterministic 1 to 5 scoring, legitimacy gate, weighted geometric mean | [`quickshop/tools/merchant.py`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/quickshop/tools/merchant.py), [`scoring.py`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/quickshop/tools/scoring.py) | _TBD: team to fill_ |
+| Product evidence pipeline | Firecrawl page reads, deterministic fabric parser, SQLite cache, validated `EvidenceRecord` | [`quickshop/evidence/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/quickshop/evidence) | Rashi Sharma, plus _TBD_ |
+| FastAPI backend | SSE streaming `/chat`, `/chat/answer` for `ask_user`, `/health`, structured product results | [`backend/api/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/backend/api) | _TBD: team to fill_ |
+| Frontend | Next.js dashboard: chat, product cards, score meters, flagged list, question card | [`ui/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/ui) | Rashi Sharma (product cards and images), plus _TBD_ |
+| Baselines B0, B1, B2 | Three comparison systems for the evaluation | [`baselines/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/baselines) | _TBD: team to fill_ |
+| Evaluation | Benchmark and Dataset 2 queries, runner, metrics, analysis and eligibility audit | [`eval/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/eval) | _TBD: team to fill_ |
+| Tests | Offline test suite and saved page fixtures | [`tests/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/tests) | Rashi Sharma (`tests/evidence/`), plus _TBD_ |
+
+### Individual contributions
+
+One row per team member. If you are not Rashi, replace the placeholder text in your row. Use the same
+format: name, GitHub username, specific contributions, and links to evidence.
+
+| Student | GitHub username | Specific contributions | Supporting evidence |
+|---------|-----------------|------------------------|---------------------|
+| Rashi Sharma | [rashi-24](https://github.com/rashi-24) | **1. Firecrawl integration.** Built the Firecrawl client (retries, credit counter, errors turned into `unavailable`), the pure-Python fabric composition parser, the validated `EvidenceRecord` schema, the SQLite evidence cache with per-field TTLs and replay mode, and the `fetch_product_evidence` tool. Added encoding repair, hints for pages that list fibers without percentages, and steadier page reads. Wrote the offline tests and 13 saved page fixtures, including live Gap and Levi's pages.<br><br>**2. Product images.** Read the product photo from the page (`og:image`), added `image_url` to the evidence schema and the API response, and built the product card with the image and 3D tilt effect in the Next.js UI.<br><br>**3. Tool-call optimization.** Analysed the 20-query eval log: 668 tool calls, 43% of them `search_listings`; 60 of 289 searches failed, mostly SerpAPI 429s, and 24 `score_product` calls failed validation. Rewrote the agent's search rules: ask every clarifying question first, search once with a full query, search again only when the pool is thin, never repeat or reword a query after an error.<br><br>**4. README changes.** Wrote the product evidence section of the README (pipeline, config flags, cost, tests) and updated the setup doc; added this Team and Contributions section.<br><br>_Other work not visible in commits (add here if any): data preparation, evaluation runs, report or poster writing._ | **1. Firecrawl:** PR [#1](https://github.com/harpreet16/quickshop-shoppilot/pull/1) / commit [`2cb73c6`](https://github.com/harpreet16/quickshop-shoppilot/commit/2cb73c642f59ae6d064ea5d0d186e4e5ff6b30e6) (44 files, +2,723 lines); PR [#6](https://github.com/harpreet16/quickshop-shoppilot/pull/6) / commit [`46679ef`](https://github.com/harpreet16/quickshop-shoppilot/commit/46679ef937f2030b6553cabf6f0d57930545c9c4) (encoding repair, fixtures); files [`quickshop/evidence/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/quickshop/evidence), [`tests/evidence/`](https://github.com/harpreet16/quickshop-shoppilot/tree/main/tests/evidence)<br><br>**2. Product images:** PR [#9](https://github.com/harpreet16/quickshop-shoppilot/pull/9) / commit [`1729705`](https://github.com/harpreet16/quickshop-shoppilot/commit/1729705b9e0a97767881691d01d031ed26b68573); files [`ProductCard.tsx`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/ui/src/components/ProductCard.tsx), [`ProductImage.tsx`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/ui/src/components/ProductImage.tsx), [`useTilt.ts`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/ui/src/hooks/useTilt.ts)<br><br>**3. Tool-call optimization:** PR [#18](https://github.com/harpreet16/quickshop-shoppilot/pull/18) / commit [`82651ee`](https://github.com/harpreet16/quickshop-shoppilot/commit/82651eee115b4c2bbb91906196e87b18f8fec379); file [`prompts.py`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/quickshop/agent/prompts.py); analysis data [`eval/results/eval_20261122_190556.json`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/eval/results/eval_20261122_190556.json)<br><br>**4. README:** commit [`2cb73c6`](https://github.com/harpreet16/quickshop-shoppilot/commit/2cb73c642f59ae6d064ea5d0d186e4e5ff6b30e6) (evidence section, setup doc); [`README.md`](https://github.com/harpreet16/quickshop-shoppilot/blob/main/README.md) |
+| Harsh Tita | [iamharshtita](https://github.com/iamharshtita) | _Placeholder: Harsh to add components, experiments or other completed work._ | _Placeholder: links to commits, pull requests, issues, files or other artifacts._ |
+| Harpreet Kaur Brar | [harpreet16](https://github.com/harpreet16) | _Placeholder: Harpreet to add components, experiments or other completed work._ | _Placeholder: links to commits, pull requests, issues, files or other artifacts._ |
+| Kaustav Chanda | [Kaustav97](https://github.com/Kaustav97) | _Placeholder: Kaustav to add components, experiments or other completed work._ | _Placeholder: links to commits, pull requests, issues, files or other artifacts._ |
+| Sreeram (full name to be added) | [sreeram2001](https://github.com/sreeram2001) | _Placeholder: Sreeram to add components, experiments or other completed work._ | _Placeholder: links to commits, pull requests, issues, files or other artifacts._ |
+
+> To find your own evidence: `git log --author="<your name>" --no-merges --format='%h %s'` lists your commits,
+> and `gh pr list --author <username> --state all` lists your pull requests.
