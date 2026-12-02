@@ -10,6 +10,9 @@ SSE event types the frontend will receive, in order:
 
 POST /chat/answer — delivers the shopper's reply to a waiting question. The same
 agent run then continues; the stream stays open while it waits.
+
+DELETE /chat/{session_id} — ends a chat: forgets everything saved for it (the agent's memory and the
+product data for the cards). Chats idle for two hours are removed the same way when a new chat starts.
 """
 
 import asyncio
@@ -22,13 +25,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import AsyncGenerator
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from sse_starlette.sse import EventSourceResponse
 from strands import tool
 
 from quickshop.agent.orchestrator import build_agent
 from quickshop.evidence.tool import get_usage
 from quickshop.tools import DEFAULT_TOOLS
+from .. import session_store
 from ..hooks import StreamingHook
 from ..models import AnswerRequest, AnswerResponse, ChatRequest
 
@@ -131,11 +135,22 @@ def _credits_used() -> int:
         return 0
 
 
+def _active_session_ids() -> set[str]:
+    with _runs_lock:
+        return set(_runs)
+
+
 async def _agent_stream(query: str, session_id: str) -> AsyncGenerator[dict, None]:
     queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     run = _Run(session_id=session_id, queue=queue, loop=loop)
-    streaming_hook = StreamingHook(queue, loop)
+    # what earlier turns of this chat found (titles, sellers, photos), so follow-up cards are complete
+    streaming_hook = StreamingHook(
+        queue,
+        loop,
+        store=session_store.load(session_id),
+        on_update=lambda data: session_store.save(session_id, data),
+    )
 
     with _runs_lock:
         if session_id in _runs:
@@ -203,6 +218,11 @@ async def _agent_stream(query: str, session_id: str) -> AsyncGenerator[dict, Non
 )
 async def chat(body: ChatRequest):
     session_id = body.session_id or str(uuid.uuid4())
+    if not session_store.is_valid_session_id(session_id):
+        raise HTTPException(status_code=422, detail="session_id must be a lowercase UUID.")
+    if body.session_id is None:
+        # a new chat is a good moment to clear out chats nobody came back to
+        await asyncio.to_thread(session_store.sweep, _active_session_ids())
     return EventSourceResponse(_agent_stream(body.query, session_id))
 
 
@@ -222,3 +242,26 @@ async def answer(body: AnswerRequest):
     if run is None or not run.answer(body.answer):
         raise HTTPException(status_code=409, detail="No question is waiting for this session.")
     return AnswerResponse()
+
+
+@router.delete(
+    "/chat/{session_id}",
+    status_code=204,
+    summary="End a chat and forget it",
+    description=(
+        "Deletes everything saved for the chat: the agent's memory and the product data. "
+        "If the chat is still running, its stream is closed first. Safe to call for a chat that no longer exists."
+    ),
+)
+async def end_chat(session_id: str):
+    if not session_store.is_valid_session_id(session_id):
+        raise HTTPException(status_code=422, detail="session_id must be a lowercase UUID.")
+    with _runs_lock:
+        run = _runs.get(session_id)
+    if run is not None:
+        # release a waiting question so the agent thread does not sit for the full timeout
+        with run.state_lock:
+            run.closed = True
+        run.answer(None)
+    await asyncio.to_thread(session_store.delete, session_id)
+    return Response(status_code=204)

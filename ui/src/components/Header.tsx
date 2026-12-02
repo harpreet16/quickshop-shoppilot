@@ -7,6 +7,10 @@ import type { HealthState } from '@/hooks/useHealth'
 
 interface HeaderProps {
   onLogoClick?: () => void
+  /** Ends the current chat and returns to the homepage */
+  onEndChat?: () => void
+  /** True once there is a chat to end; the End chat button is hidden until then */
+  chatActive?: boolean
   health: HealthState
 }
 
@@ -46,7 +50,7 @@ function describeHealth(health: HealthState): HealthView {
   return { label: 'Checking', detail: 'Contacting backend', title: 'Checking the backend.', dot: palette.hairlineStrong }
 }
 
-export function Header({ onLogoClick, health }: HeaderProps) {
+export function Header({ onLogoClick, onEndChat, chatActive = false, health }: HeaderProps) {
   const view = describeHealth(health)
 
   return (
@@ -114,14 +118,40 @@ export function Header({ onLogoClick, health }: HeaderProps) {
           </Flex>
         </Box>
 
-        <Flex role="status" aria-live="polite" title={view.title} alignItems="center" gap={2.5} key={health.status}>
-          <Box w="7px" h="7px" borderRadius="full" bg={view.dot} flexShrink={0} />
-          <Text fontSize="12px" fontWeight="600" letterSpacing="0.06em" textTransform="uppercase" color={palette.ink}>
-            {view.label}
-          </Text>
-          <Text display={{ base: 'none', md: 'block' }} fontSize="12px" color={palette.textSecondary}>
-            {view.detail}
-          </Text>
+        <Flex alignItems="center" gap={{ base: 4, md: 7 }}>
+          {chatActive && onEndChat && (
+            <Box
+              as="button"
+              onClick={onEndChat}
+              aria-label="End chat and return to the homepage"
+              title="End this chat and start over. Your search history for this chat is deleted."
+              px={3.5}
+              py={1.5}
+              borderWidth="1px"
+              borderColor={palette.hairlineStrong}
+              borderRadius="full"
+              fontSize="11.5px"
+              fontWeight="600"
+              letterSpacing="0.08em"
+              textTransform="uppercase"
+              color={palette.ink}
+              cursor="pointer"
+              transition="background 0.2s ease"
+              _hover={{ bg: 'rgba(15, 27, 45, 0.06)' }}
+              _focusVisible={{ outline: `2px solid ${palette.ink}`, outlineOffset: '3px' }}
+            >
+              End chat
+            </Box>
+          )}
+          <Flex role="status" aria-live="polite" title={view.title} alignItems="center" gap={2.5} key={health.status}>
+            <Box w="7px" h="7px" borderRadius="full" bg={view.dot} flexShrink={0} />
+            <Text fontSize="12px" fontWeight="600" letterSpacing="0.06em" textTransform="uppercase" color={palette.ink}>
+              {view.label}
+            </Text>
+            <Text display={{ base: 'none', md: 'block' }} fontSize="12px" color={palette.textSecondary}>
+              {view.detail}
+            </Text>
+          </Flex>
         </Flex>
       </Flex>
     </motion.header>
